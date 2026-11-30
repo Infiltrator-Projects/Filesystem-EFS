@@ -4,6 +4,8 @@
 
 At `429f5c572d5ca28096a29132c8886f24daf195c6`, the native hosted implementation, journal, mutation and defrag source plus test suite and CI workflow exist. See [engineering reference](docs/EFS-TECHNICAL-REFERENCE.md) for capabilities and native/foreign distinctions. This documentation pass did not execute tests or verify a released package.
 
+Published runtime: [v0.1.16](https://github.com/Infiltrator-Projects/Filesystem-EFS/releases/tag/v0.1.16). The source-owned private journal applies to the provider-created profile, not original SGI EFS volumes. Independent media and consumer qualification remain separate evidence boundaries.
+
 ## Historical migration plan (preserved)
 
 
