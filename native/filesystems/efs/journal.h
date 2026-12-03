@@ -112,16 +112,6 @@ static int journal_header(const IfsFsHostRuntimeV2 *h,const Journal *j)
     int rc=jwrite(h,j->base+(uint64_t)j->slot*JUNIT,p);
     return rc?rc:jflush(h);
 }
-static int journal_init(const IfsFsHostRuntimeV2 *h)
-{
-    uint8_t p[JUNIT]={0};
-    Journal j={.base=journal_base(h),.sequence=1,.slot=0};
-    /* Invalidate both old headers before making this newly formatted
-     * volume's journal usable. The primary superblock is still invalid. */
-    int rc=jwrite(h,j.base,p);if(rc)return rc;
-    rc=jwrite(h,j.base+JUNIT,p);if(rc)return rc;
-    rc=jflush(h);return rc?rc:journal_header(h,&j);
-}
 static int journal_replay(const IfsFsHostRuntimeV2 *h,Journal *j)
 {
     if(!j->count)return IFS_FS_OK;

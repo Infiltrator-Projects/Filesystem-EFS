@@ -667,7 +667,9 @@ static int format_impl(const IfsFsHostRuntimeV2 *h,uint32_t variant,const char *
     if(h->capabilities&IFS_FS_HOST_READ_ONLY)return IFS_FS_ACCESS;
     if(session.token)return IFS_FS_BUSY;
     if(variant!=0x72959u || flags || h->volume_bytes<FORMAT_MIN ||
-       h->volume_bytes>FORMAT_MAX || !journal_supported(h))return IFS_FS_UNSUPPORTED;
+       h->volume_bytes>FORMAT_MAX)return IFS_FS_UNSUPPORTED;
+    if(!(h->capabilities&IFS_FS_HOST_EXCLUSIVE) ||
+       !(h->capabilities&IFS_FS_HOST_DURABLE) || !h->flush)return IFS_FS_ACCESS;
     uint32_t label_len=0;
     if(label)while(label_len<7u && label[label_len]){
         unsigned char c=(unsigned char)label[label_len];
@@ -676,9 +678,10 @@ static int format_impl(const IfsFsHostRuntimeV2 *h,uint32_t variant,const char *
     }
     if(label_len>6u)return IFS_FS_INVALID;
     uint32_t total=(uint32_t)(h->volume_bytes/BB),bmsize=(total+7u)/8u;
-    uint32_t bmblocks=(bmsize+511u)/BB,first=journal_first(h);
-    /* Larger cylinder groups allow a physically contiguous 60 MiB file
-     * plus its adjacent reserve. Inode-table count still fits 16 bits. */
+    uint32_t bmblocks=(bmsize+511u)/BB,first=2u+bmblocks;
+    /* Conventional EFS begins its cylinder groups immediately after the
+     * native bitmap. No provider-private journal or reserved namespace is
+     * introduced by formatting. */
     uint32_t usable=total-first-1u,groups=(usable+262143u)/262144u;
     uint32_t group=usable/groups,inodes=group/32u;
     if(!inodes)inodes=1u;
@@ -688,28 +691,21 @@ static int format_impl(const IfsFsHostRuntimeV2 *h,uint32_t variant,const char *
     memset(bitmap,0,(size_t)bmblocks*BB);
     for(uint32_t cg=0;cg<groups;++cg)
         for(uint32_t b=first+cg*group+inodes;b<first+(cg+1u)*group;++b)
-            if(b!=root&&b!=root+1u)set_free(bitmap,b);
+            if(b!=root)set_free(bitmap,b);
     uint8_t p[BB]={0},sb[BB]={0};
     int rc=cancelled(h)?IFS_FS_BUSY:write_bytes(h,BB,p,BB);
     if(!rc)rc=flush(h);
     if(rc)goto done;
-    rc=journal_init(h);if(rc)goto done;
     for(uint32_t cg=0;cg<groups;++cg){
         for(uint32_t i=0;i<inodes;++i){
             if(cancelled(h)){rc=IFS_FS_BUSY;goto done;}
             memset(p,0,BB);
             if(!cg && !i){
                 uint8_t *inode=p+ROOT*DINODE;
-                put16(inode,0040755u);put16(inode+2,3u);
+                put16(inode,0040755u);put16(inode+2,2u);
                 put32(inode+8,BB);put16(inode+28,1u);
                 inode[33]=(uint8_t)(root>>16);inode[34]=(uint8_t)(root>>8);
                 inode[35]=(uint8_t)root;inode[36]=1u;
-                /* Native directory inode 3 owns real reserve files. */
-                inode+=DINODE;uint32_t reserve=root+1u;
-                put16(inode,0040700u);put16(inode+2,2u);
-                put32(inode+8,BB);put16(inode+28,1u);
-                inode[33]=(uint8_t)(reserve>>16);inode[34]=(uint8_t)(reserve>>8);
-                inode[35]=(uint8_t)reserve;inode[36]=1u;
             }
             rc=write_bytes(h,(uint64_t)(first+cg*group+i)*BB,p,BB);
             if(rc)goto done;
@@ -718,19 +714,14 @@ static int format_impl(const IfsFsHostRuntimeV2 *h,uint32_t variant,const char *
     memset(p,0,BB);put16(p,0xbeefu);
     make_dir_entry(p,0u,504u,ROOT,".",1u);
     make_dir_entry(p,1u,496u,ROOT,"..",2u);
-    make_dir_entry(p,2u,480u,ROOT+1u,RESERVE_DIR,sizeof(RESERVE_DIR)-1u);
     rc=write_bytes(h,(uint64_t)root*BB,p,BB);if(rc)goto done;
-    memset(p,0,BB);put16(p,0xbeefu);
-    make_dir_entry(p,0u,504u,ROOT+1u,".",1u);
-    make_dir_entry(p,1u,496u,ROOT,"..",2u);
-    rc=write_bytes(h,(uint64_t)(root+1u)*BB,p,BB);if(rc)goto done;
     rc=write_bytes(h,2u*BB,bitmap,bmblocks*BB);if(rc)goto done;
     put32(sb,end);put32(sb+4,first);put32(sb+8,group);
     put16(sb+12,inodes);put16(sb+14,63u);put16(sb+16,1u);put16(sb+18,groups);
     put32(sb+28,0x72959u);
     if(label_len){memcpy(sb+32,label,label_len);memcpy(sb+38,label,label_len);}
-    put32(sb+44,bmsize);put32(sb+48,groups*(group-inodes)-2u);
-    put32(sb+52,groups*inodes*4u-4u);
+    put32(sb+44,bmsize);put32(sb+48,groups*(group-inodes)-1u);
+    put32(sb+52,groups*inodes*4u-3u);
     put32(sb+60,total-1u);put32(sb+64,ROOT);
     put32(sb+88,super_checksum(sb,1));
     rc=flush(h);if(rc)goto done;
