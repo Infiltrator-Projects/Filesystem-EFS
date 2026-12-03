@@ -13,7 +13,7 @@
  * destination before replaying any of them. No assumption that a torn
  * physical-sector write is atomic is needed for the alternating headers.
  */
-enum { JUNIT=4096, JPAGES=64, JMAX=JPAGES-2, JVERSION=1 };
+enum { JUNIT=4096, JPAGES=64, JMAX=JPAGES-2, NJMAX=1024, JVERSION=1 };
 #define JMAGIC UINT32_C(0x45464a32) /* EFJ2 */
 typedef struct {
     uint64_t base;
@@ -25,7 +25,7 @@ typedef struct {
     Journal j;
     int native;
     uint32_t count;
-    uint32_t page[JMAX];
+    uint32_t page[NJMAX];
     uint8_t *bytes;
 } Tx;
 static uint32_t crc32(const uint8_t *p,size_t n)
@@ -168,7 +168,8 @@ static int tx_begin(Tx *t,const IfsFsHostRuntimeV2 *h)
         if(t->j.count)return IFS_FS_BUSY;
         if(t->j.sequence>UINT32_MAX-2u)return IFS_FS_NO_SPACE;
     }
-    t->bytes=h->allocate(h->context,(size_t)JMAX*JUNIT);
+    size_t pages=t->native?NJMAX:JMAX;
+    t->bytes=h->allocate(h->context,pages*JUNIT);
     return t->bytes?IFS_FS_OK:IFS_FS_NO_MEMORY;
 }
 static void tx_end(Tx *t)
@@ -186,7 +187,7 @@ static int tx_stage(Tx *t,uint64_t at,const void *data,uint32_t n)
         }else if(!target_ok(t->h,t->j.base,page))return IFS_FS_INVALID;
         for(i=0;i<t->count;i++)if(t->page[i]==page)break;
         if(i==t->count){
-            if(i==JMAX)return IFS_FS_NO_SPACE;
+            if(i==(t->native?NJMAX:JMAX))return IFS_FS_NO_SPACE;
             int rc=jread(t->h,(uint64_t)page*JUNIT,t->bytes+(size_t)i*JUNIT);
             if(rc)return rc;
             t->page[t->count++]=page;

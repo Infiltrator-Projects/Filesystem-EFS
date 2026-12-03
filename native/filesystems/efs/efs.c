@@ -131,7 +131,7 @@ static int load_bitmap(Session *s)
         uint32_t end=g->first+(cg+1u)*g->group;
         for(uint32_t b=start;b<end;++b)free+=(unsigned)free_bit(p,b);
     }
-    if(!rc && free!=g->free_blocks)rc=IFS_FS_CORRUPT;
+    if(!rc && !g->dirty && free!=g->free_blocks)rc=IFS_FS_CORRUPT;
     if(rc){h->release(h->context,p);return rc;}
     s->bitmap=p;return IFS_FS_OK;
 }
@@ -495,6 +495,7 @@ static void volume_info(IfsFsVolumeInfoV2 *o)
        .free_bytes=(uint64_t)session.g.free_blocks*BB};
 }
 static int check_native(const Session *s);
+static int repair_native_dirty(Session *s,uint64_t *repaired);
 static int mount_impl(const IfsFsHostRuntimeV2 *h,void **v,IfsFsVolumeInfoV2 *o)
 {
     if(!v || !o || o->structure_bytes<sizeof *o)return IFS_FS_INVALID;
@@ -515,7 +516,7 @@ static int mount_impl(const IfsFsHostRuntimeV2 *h,void **v,IfsFsVolumeInfoV2 *o)
         recovered=1;rc=geometry(h,&g);
     }
     if(rc)return rc;
-    if(g.dirty)return IFS_FS_UNSUPPORTED;
+    if(g.dirty && !writable)return IFS_FS_BUSY;
     if(journal_supported(h) && g.first==journal_first(h) && jr!=IFS_FS_OK)
         return jr==IFS_FS_NOT_FOUND?IFS_FS_CORRUPT:jr;
     if(writable && (!(h->capabilities&IFS_FS_HOST_EXCLUSIVE) ||
@@ -525,6 +526,8 @@ static int mount_impl(const IfsFsHostRuntimeV2 *h,void **v,IfsFsVolumeInfoV2 *o)
     memcpy(&session.host,h,n);session.host.structure_bytes=(uint32_t)n;
     Inode root;Dirent dummy;
     rc=load_bitmap(&session);
+    if(!rc && g.dirty && !session.journal_owned)
+        rc=repair_native_dirty(&session,&recovered);
     if(!rc)rc=inode_load(&session,ROOT,&root);
     if(!rc && root.type!=IFS_FS_ENTRY_DIRECTORY)rc=IFS_FS_CORRUPT;
     if(!rc){rc=directory_find(&session,&root,NULL,0,UINT32_MAX,&dummy);if(rc==IFS_FS_END)rc=IFS_FS_OK;}
@@ -908,6 +911,90 @@ static int stage_super(Tx *t,const uint8_t sb[BB],uint32_t replica)
     int rc=tx_stage(t,BB,sb,BB);
     if(!rc && replica)rc=tx_stage(t,(uint64_t)replica*BB,sb,BB);
     return rc;
+}
+/* A native dirty EFS volume has no redo log. Reconstruct allocator ownership
+ * from every admitted inode, require the namespace graph itself to be fully
+ * coherent, then publish the corrected bitmap, counters and clean state under
+ * the same durable dirty-superblock protocol used by ordinary mutations. */
+static int repair_native_dirty(Session *s,uint64_t *repaired)
+{
+    if(!s||!repaired||!s->g.dirty||s->journal_owned)return IFS_FS_INVALID;
+    *repaired=0;
+    const IfsFsHostRuntimeV2 *h=&s->host;const Geometry *g=&s->g;
+    size_t ownership=(g->size+7u)/8u;
+    uint8_t *claimed=h->allocate(h->context,ownership);
+    uint8_t *bitmap=h->allocate(h->context,g->bitmap_bytes);
+    if(!claimed||!bitmap){
+        if(claimed)h->release(h->context,claimed);
+        if(bitmap)h->release(h->context,bitmap);
+        return IFS_FS_NO_MEMORY;
+    }
+    memset(claimed,0,ownership);memcpy(bitmap,s->bitmap,g->bitmap_bytes);
+    Session scan=*s;scan.bitmap=NULL;
+    uint64_t changes=0;uint32_t free_inodes=0;
+    uint64_t total64=(uint64_t)g->inodes*g->groups*4u;
+    int rc=total64>UINT32_MAX?IFS_FS_NO_MEMORY:IFS_FS_OK;
+    for(uint32_t ino=ROOT;!rc && ino<(uint32_t)total64;ino++){
+        if(cancelled(h)){rc=IFS_FS_BUSY;break;}
+        uint8_t raw[DINODE];rc=inode_raw(&scan,ino,raw);if(rc)break;
+        if(!be16(raw)){++free_inodes;continue;}
+        uint32_t mode=be16(raw)&0170000u;
+        if(mode==REG||mode==DIR||mode==LINK){
+            Inode object;Extent *ext=NULL;rc=inode_decode(ino,raw,&object);
+            if(!rc && !(mode==LINK&&!object.count&&object.bytes<=sizeof(object.descriptors)))
+                rc=extents_claim(&scan,&object,claimed,&ext);
+            if(ext)h->release(h->context,ext);
+        }else if(mode==0010000u||mode==0020000u||mode==0060000u||mode==0140000u){
+            if(be32(raw+8)||be16(raw+28))rc=IFS_FS_CORRUPT;
+        }else rc=IFS_FS_UNSUPPORTED;
+    }
+    uint32_t free_blocks=0;
+    for(uint32_t cg=0;!rc && cg<g->groups;cg++){
+        uint32_t first=g->first+cg*g->group+g->inodes;
+        uint32_t end=g->first+(cg+1u)*g->group;
+        for(uint32_t block=first;block<end;block++){
+            uint8_t mask=(uint8_t)(1u<<(block%8u));
+            int free=(claimed[block/8u]&mask)==0;
+            int was_free=(bitmap[block/8u]&mask)!=0;
+            if(free){bitmap[block/8u]|=mask;++free_blocks;}
+            else bitmap[block/8u]&=(uint8_t)~mask;
+            if(free!=was_free)++changes;
+        }
+    }
+    Session prospective=*s;
+    if(!rc){
+        prospective.bitmap=bitmap;prospective.g.free_blocks=free_blocks;
+        prospective.g.free_inodes=free_inodes;prospective.g.dirty=0;
+        rc=check_native(&prospective);
+    }
+    Tx tx={0};
+    if(!rc)rc=tx_begin(&tx,h);
+    if(!rc){
+        for(uint32_t at=0;at<g->bitmap_bytes;at+=BB){
+            uint32_t n=g->bitmap_bytes-at;if(n>BB)n=BB;
+            if(memcmp(bitmap+at,s->bitmap+at,n))
+                {rc=tx_stage(&tx,(uint64_t)g->bitmap*BB+at,bitmap+at,n);if(rc)break;}
+        }
+    }
+    uint8_t sb[BB];
+    if(!rc)rc=read_bytes(h,BB,sb,BB);
+    if(!rc){
+        if(be32(sb+88)!=super_checksum(sb,1))rc=IFS_FS_CORRUPT;
+        else {
+            put16(sb+20,0u);put32(sb+48,free_blocks);put32(sb+52,free_inodes);
+            put32(sb+88,super_checksum(sb,1));rc=stage_super(&tx,sb,g->replica);
+        }
+    }
+    if(!rc)rc=tx_commit(&tx);
+    tx_end(&tx);
+    if(!rc){
+        if(g->free_blocks!=free_blocks)++changes;
+        if(g->free_inodes!=free_inodes)++changes;
+        ++changes;memcpy(s->bitmap,bitmap,g->bitmap_bytes);
+        s->g.free_blocks=free_blocks;s->g.free_inodes=free_inodes;s->g.dirty=0;
+        *repaired=changes;
+    }
+    h->release(h->context,bitmap);h->release(h->context,claimed);return rc;
 }
 #include "mutation.h"
 #include "defrag.h"
