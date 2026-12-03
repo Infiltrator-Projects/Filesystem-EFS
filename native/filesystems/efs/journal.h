@@ -23,6 +23,7 @@ typedef struct {
 typedef struct {
     const IfsFsHostRuntimeV2 *h;
     Journal j;
+    int native;
     uint32_t count;
     uint32_t page[JMAX];
     uint8_t *bytes;
@@ -161,9 +162,12 @@ static int tx_begin(Tx *t,const IfsFsHostRuntimeV2 *h)
 {
     *t=(Tx){.h=h};
     int rc=journal_load(h,&t->j);
-    if(rc)return rc;
-    if(t->j.count)return IFS_FS_BUSY;
-    if(t->j.sequence>UINT32_MAX-2u)return IFS_FS_NO_SPACE;
+    if(rc==IFS_FS_NOT_FOUND && !session.journal_owned)t->native=1;
+    else if(rc)return rc;
+    else {
+        if(t->j.count)return IFS_FS_BUSY;
+        if(t->j.sequence>UINT32_MAX-2u)return IFS_FS_NO_SPACE;
+    }
     t->bytes=h->allocate(h->context,(size_t)JMAX*JUNIT);
     return t->bytes?IFS_FS_OK:IFS_FS_NO_MEMORY;
 }
@@ -175,7 +179,11 @@ static int tx_stage(Tx *t,uint64_t at,const void *data,uint32_t n)
     if(at>t->h->volume_bytes || n>t->h->volume_bytes-at)return IFS_FS_INVALID;
     while(n){
         uint32_t page=(uint32_t)(at/JUNIT),off=(uint32_t)(at%JUNIT),i;
-        if(!target_ok(t->h,t->j.base,page))return IFS_FS_INVALID;
+        if(t->native){
+            uint64_t base=(uint64_t)page*JUNIT;
+            if(base>=t->h->volume_bytes || JUNIT>t->h->volume_bytes-base)
+                return IFS_FS_INVALID;
+        }else if(!target_ok(t->h,t->j.base,page))return IFS_FS_INVALID;
         for(i=0;i<t->count;i++)if(t->page[i]==page)break;
         if(i==t->count){
             if(i==JMAX)return IFS_FS_NO_SPACE;
@@ -189,9 +197,74 @@ static int tx_stage(Tx *t,uint64_t at,const void *data,uint32_t n)
     }
     return IFS_FS_OK;
 }
+/* Original EFS has no journal. Its native recovery contract is the dirty
+ * superblock state plus structural reconstruction by the filesystem checker.
+ * Publish that state durably before any prospective allocator or namespace
+ * page, keep it set throughout home-page writes, and clear the replica before
+ * the primary only after every home page is durable. */
+static int tx_patch_super_page(Tx *t,uint32_t page,uint8_t p[JUNIT],uint16_t dirty)
+{
+    const uint32_t blocks=JUNIT/BB;
+    uint32_t candidates[2]={1u,session.g.replica};
+    for(unsigned i=0;i<2u;i++){
+        uint32_t block=candidates[i];
+        if(!block || block/blocks!=page)continue;
+        uint8_t *sb=p+(block%blocks)*BB;
+        if(be32(sb+28)!=session.g.magic)return IFS_FS_CORRUPT;
+        put16(sb+20,dirty);put32(sb+88,super_checksum(sb,1));
+    }
+    (void)t;return IFS_FS_OK;
+}
+static int tx_native_dirty(Tx *t)
+{
+    const uint32_t blocks=JUNIT/BB;
+    uint32_t pages[2]={1u/blocks,session.g.replica/blocks};
+    for(unsigned i=0;i<2u;i++){
+        if(i && (!session.g.replica || pages[i]==pages[0]))continue;
+        uint8_t p[JUNIT];int rc=jread(t->h,(uint64_t)pages[i]*JUNIT,p);if(rc)return rc;
+        rc=tx_patch_super_page(t,pages[i],p,1u);if(rc)return rc;
+        rc=jwrite(t->h,(uint64_t)pages[i]*JUNIT,p);if(rc)return rc;
+    }
+    return jflush(t->h);
+}
+static int tx_native_commit(Tx *t)
+{
+    const uint32_t blocks=JUNIT/BB;
+    const uint32_t primary=1u/blocks,replica=session.g.replica/blocks;
+    int have_primary=0,have_replica=!session.g.replica;
+    for(uint32_t i=0;i<t->count;i++){
+        if(t->page[i]==primary)have_primary=1;
+        if(session.g.replica && t->page[i]==replica)have_replica=1;
+    }
+    if(!have_primary || !have_replica)return IFS_FS_INVALID;
+    int rc=tx_native_dirty(t);if(rc)return rc;
+    for(uint32_t i=0;i<t->count;i++){
+        uint8_t *source=t->bytes+(size_t)i*JUNIT;
+        uint8_t p[JUNIT];memcpy(p,source,JUNIT);
+        rc=tx_patch_super_page(t,t->page[i],p,1u);if(rc)return rc;
+        rc=jwrite(t->h,(uint64_t)t->page[i]*JUNIT,p);if(rc)return rc;
+    }
+    rc=jflush(t->h);if(rc)return rc;
+    /* The replica is the first clean recovery anchor. The primary becomes
+     * authoritative only after that anchor is itself durable. */
+    for(unsigned pass=0;pass<2u;pass++){
+        uint32_t wanted=pass?primary:replica;
+        if((!pass && !session.g.replica) ||
+           (pass && session.g.replica && replica==primary))continue;
+        for(uint32_t i=0;i<t->count;i++)if(t->page[i]==wanted){
+            uint8_t p[JUNIT];memcpy(p,t->bytes+(size_t)i*JUNIT,JUNIT);
+            rc=tx_patch_super_page(t,wanted,p,0u);if(rc)return rc;
+            rc=jwrite(t->h,(uint64_t)wanted*JUNIT,p);if(rc)return rc;
+            rc=jflush(t->h);if(rc)return rc;
+            break;
+        }
+    }
+    return IFS_FS_OK;
+}
 static int tx_commit(Tx *t)
 {
     if(!t->count)return IFS_FS_INVALID;
+    if(t->native)return tx_native_commit(t);
     Journal prepare={.base=t->j.base,.slot=t->j.slot^1u,
         .sequence=t->j.sequence+1u,.count=t->count};
     int primary=0;

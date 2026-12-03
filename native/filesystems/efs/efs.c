@@ -504,9 +504,8 @@ static int mount_impl(const IfsFsHostRuntimeV2 *h,void **v,IfsFsVolumeInfoV2 *o)
     const int writable=!(h->capabilities&IFS_FS_HOST_READ_ONLY);
     Geometry g;int rc=geometry(h,&g);
     uint64_t recovered=0;
-    /* Foreign EFS remains readable, but mutation requires a journal that
-     * was installed by this provider's native format. A torn primary may
-     * be replayed only from a validated prepared journal on a writable host. */
+    /* Provider-formatted media retain their redo recovery. Ordinary SGI EFS
+     * uses the native dirty-superblock protocol implemented by Tx instead. */
     Journal j;int jr=IFS_FS_NOT_FOUND;
     if(journal_supported(h) && (rc || g.first==journal_first(h)))
         jr=journal_load(h,&j);
@@ -519,7 +518,8 @@ static int mount_impl(const IfsFsHostRuntimeV2 *h,void **v,IfsFsVolumeInfoV2 *o)
     if(g.dirty)return IFS_FS_UNSUPPORTED;
     if(journal_supported(h) && g.first==journal_first(h) && jr!=IFS_FS_OK)
         return jr==IFS_FS_NOT_FOUND?IFS_FS_CORRUPT:jr;
-    if(writable && (jr || g.first!=journal_first(h)))return IFS_FS_ACCESS;
+    if(writable && (!(h->capabilities&IFS_FS_HOST_EXCLUSIVE) ||
+       !(h->capabilities&IFS_FS_HOST_DURABLE) || !h->flush))return IFS_FS_ACCESS;
     session=(Session){.g=g,.writable=writable,.recovered=recovered,.journal_owned=jr==IFS_FS_OK};
     size_t n=h->structure_bytes<sizeof(session.host)?h->structure_bytes:sizeof(session.host);
     memcpy(&session.host,h,n);session.host.structure_bytes=(uint32_t)n;
