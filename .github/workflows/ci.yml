@@ -7,7 +7,7 @@ permissions:
   contents: read
 jobs:
   native:
-    runs-on: ubuntu-latest
+    runs-on: [self-hosted, Linux, X64, linux-native]
     steps:
       - uses: actions/checkout@v4
       - name: Retrieve exact canonical Common V2 source
@@ -26,7 +26,7 @@ jobs:
           make CFLAGS="-O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer" check
 
   interoperability:
-    runs-on: ubuntu-latest
+    runs-on: [self-hosted, Linux, X64, linux-native]
     steps:
       - uses: actions/checkout@v4
       - run: |
@@ -36,9 +36,16 @@ jobs:
           sh tests/oracle.sh
 
   production-consumer:
-    runs-on: ubuntu-24.04
+    runs-on: [self-hosted, Linux, X64, linux-native]
     timeout-minutes: 60
     steps:
+      - name: Prepare isolated Ubuntu build environment
+        shell: bash
+        run: |
+          set -euo pipefail
+          export DEBIAN_FRONTEND=noninteractive
+          apt-get update
+          apt-get install -y ca-certificates sudo git curl jq gh unzip zip xz-utils build-essential
       - uses: actions/checkout@v4
       - name: Build and extract exact candidate package
         run: |
@@ -84,13 +91,31 @@ jobs:
           "$fixture" qualify-recovery efs
           echo 'EFS full production consumer qualification PASS'
 
+    container:
+      image: ubuntu:24.04
+    defaults:
+      run:
+        shell: bash
   publish:
     needs: [native, interoperability, production-consumer]
     if: github.ref == 'refs/heads/main'
-    runs-on: ubuntu-latest
+    runs-on: [self-hosted, Linux, X64, linux-native]
     permissions:
       contents: write
     steps:
+      - name: Prepare GitHub CLI in job workspace
+        shell: bash
+        run: |
+          set -euo pipefail
+          if ! command -v gh >/dev/null 2>&1; then
+            root="$(mktemp -d "$RUNNER_TEMP/release-gh.XXXXXX")"
+            (cd "$root" && apt-get download gh)
+            packages=("$root"/gh_*.deb)
+            test "${#packages[@]}" -eq 1
+            dpkg-deb -x "${packages[0]}" "$root"
+            "$root/usr/bin/gh" --version
+            echo "$root/usr/bin" >> "$GITHUB_PATH"
+          fi
       - uses: actions/checkout@v4
       - name: Package and qualify exact installed binary and source installer
         env:
