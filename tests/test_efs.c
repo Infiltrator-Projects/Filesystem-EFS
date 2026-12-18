@@ -137,7 +137,16 @@ int main(int argc,char **argv){
     }
     sector=512;h.logical_sector_bytes=h.physical_sector_bytes=sector;
     h.capabilities=IFS_FS_HOST_EXCLUSIVE|IFS_FS_HOST_DURABLE;h.write_at=wr;h.flush=flush;
-    assert(c->mount(&h,&v,&info)==IFS_FS_ACCESS && !v);
+    /* Ordinary native media now accept a complete exclusive/durable host.
+     * Keep the invalid-host refusal and require a clean writable mount to
+     * leave every byte unchanged (the write callbacks abort on any write). */
+    IfsFsHostRuntimeV2 incomplete=h;
+    incomplete.capabilities=IFS_FS_HOST_DURABLE;
+    assert(c->mount(&incomplete,&v,&info)==IFS_FS_INVALID && !v);
+    assert(c->mount(&h,&v,&info)==IFS_FS_OK && v);
+    uint64_t native_errors=99;
+    assert(vol->check(v,0,&native_errors)==IFS_FS_OK && !native_errors);
+    assert(c->unmount(v)==IFS_FS_OK && !memcmp(disk,baseline,SIZE));
     h.capabilities=IFS_FS_HOST_READ_ONLY;h.write_at=NULL;h.flush=NULL;
     disk[B+88]^=1;assert(c->probe(&h,&variant)==IFS_FS_CORRUPT && !variant);disk[B+88]^=1;
     disk[2*B+5/8]^=(uint8_t)(1u<<(5%8)); /* false free root */

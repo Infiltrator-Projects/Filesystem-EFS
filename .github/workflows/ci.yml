@@ -153,4 +153,4 @@ jobs:
             echo "Release exists; immutable assets retained."
             exit 0
           fi
-          gh release create "v$version" --target "$GITHUB_SHA" --title "EFS v$version" --notes "Independent native Common V2 SGI EFS. Durable provider-formatted writable namespace, actual standard and growth relocation, persistent adjacent reserves, independent bidirectional EFS interoperability. Foreign media are read-only. Hosted and import-free freestanding builds; firmware and kernel execution not separately qualified." "$deb" "$run"
+          gh release create "v$version" --target "$GITHUB_SHA" --title "EFS v$version" --notes "Independent native Common V2 SGI EFS. Durable provider-formatted writable namespace, actual standard and growth relocation, persistent adjacent reserves, independent bidirectional EFS interoperability. Native foreign-media mutation and independent extraction checks are required. Hosted and import-free freestanding builds; firmware and kernel execution not separately qualified." "$deb" "$run"

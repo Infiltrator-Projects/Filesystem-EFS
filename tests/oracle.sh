@@ -18,6 +18,22 @@ dd if=/dev/urandom of="$work/input/guard.bin" bs=1025 count=1 status=none
 before=$(sha256sum "$work/foreign.img")
 build/test_oracle "${1:-./build/EFS.so}" read "$work/foreign.img" "$work/input"
 test "$before" = "$(sha256sum "$work/foreign.img")"
+# Exercise native writes only on a private copy of independently formatted media.
+cp "$work/foreign.img" "$work/foreign-mutated.img"
+build/test_oracle "${1:-./build/EFS.so}" modify "$work/foreign-mutated.img" "$work/input"
+modified=$(sha256sum "$work/foreign-mutated.img")
+"$cli" fsck --checkonly --fs-type efs "$work/foreign-mutated.img"
+for file in nested/payload.bin guard.bin empty; do
+  "$cli" get --fs-type efs "$work/foreign-mutated.img" "/$file" "$work/out"
+  cmp "$work/input/$file" "$work/out"
+  rm "$work/out"
+done
+printf 'EFS native foreign media mutation\n' > "$work/proof"
+"$cli" get --fs-type efs "$work/foreign-mutated.img" /native-proof.bin "$work/out"
+cmp "$work/proof" "$work/out"
+rm "$work/out"
+test "$modified" = "$(sha256sum "$work/foreign-mutated.img")"
+test "$before" = "$(sha256sum "$work/foreign.img")"
 build/test_oracle "${1:-./build/EFS.so}" write "$work/provider.img" "$work/input"
 before=$(sha256sum "$work/provider.img")
 "$cli" fsck --checkonly --fs-type efs "$work/provider.img"

@@ -74,7 +74,9 @@ static void compare(Disk *d,const IfsFsCoreOpsV2 *c,const IfsFsDefragOpsV2 *m,vo
 }
 int main(int argc,char **argv){
     assert(argc==5);
-    int writing=!strcmp(argv[2],"write");assert(writing||!strcmp(argv[2],"read"));
+    int writing=!strcmp(argv[2],"write"),modifying=!strcmp(argv[2],"modify");
+    assert(writing||modifying||!strcmp(argv[2],"read"));
+    static const char proof[]="EFS native foreign media mutation\n";
     void *so=dlopen(argv[1],RTLD_NOW|RTLD_LOCAL);assert(so);
     void *sym=dlsym(so,IFS_FS_COMMON_EXPORT_V2);assert(sym);IfsFsModuleApiEntryV2 fn=NULL;memcpy(&fn,&sym,sizeof fn);
     const IfsFsModuleApiV2 *api=fn();assert(ifs_fs_api_v2_valid(api,"efs"));
@@ -82,9 +84,10 @@ int main(int argc,char **argv){
     const IfsFsVolumeOpsV2 *vol=(const void*)ifs_fs_group_v2(api,IFS_FS_GROUP_VOLUME);
     const IfsFsDefragOpsV2 *m=(const void*)ifs_fs_group_v2(api,IFS_FS_GROUP_DEFRAG);
     const IfsFsAllocationOpsV2 *a=(const void*)ifs_fs_group_v2(api,IFS_FS_GROUP_ALLOCATION);
-    Disk d={.fd=open(argv[3],writing?O_RDWR|O_CREAT|O_TRUNC:O_RDONLY,0600)};assert(d.fd>=0);
+    Disk d={.fd=open(argv[3],writing?O_RDWR|O_CREAT|O_TRUNC|O_NOFOLLOW:
+                     modifying?O_RDWR|O_NOFOLLOW:O_RDONLY|O_NOFOLLOW,0600)};assert(d.fd>=0);
     if(writing){d.size=16u*1024*1024;assert(ftruncate(d.fd,(off_t)d.size)==0);}
-    else {struct stat st;assert(fstat(d.fd,&st)==0&&st.st_size>=1024);d.size=(uint64_t)st.st_size;locate(&d);}
+    else {struct stat st;assert(fstat(d.fd,&st)==0&&S_ISREG(st.st_mode)&&st.st_nlink==1&&st.st_size>=1024);d.size=(uint64_t)st.st_size;locate(&d);}
     IfsFsHostRuntimeV2 h=host(&d,writing);
     void *v=NULL;IfsFsVolumeInfoV2 info={.structure_bytes=sizeof info};
     const char *paths[]={"/nested/payload.bin","/guard.bin","/empty"};
@@ -102,13 +105,26 @@ int main(int argc,char **argv){
         assert(m->plan(v,paths[0],10,&plan)==0&&plan);
         assert(m->execute(v,plan,&moved)==0&&m->verify(v,plan)==0);
         m->release_plan(v,plan);assert(c->unmount(v)==0);
+    }else if(modifying){
+        IfsFsHostRuntimeV2 denied=host(&d,1);
+        denied.capabilities=IFS_FS_HOST_DURABLE;
+        assert(c->mount(&denied,&v,&info)==IFS_FS_INVALID&&!v&&!d.writes);
+        h=host(&d,1);
+        assert(c->mount(&h,&v,&info)==IFS_FS_OK&&v&&!d.writes);
+        for(unsigned i=0;i<3;i++)compare(&d,c,m,v,argv[4],paths[i]);
+        assert(c->create(v,"/native-proof.bin",IFS_FS_ENTRY_FILE)==IFS_FS_OK);
+        assert(c->write(v,"/native-proof.bin",0,proof,sizeof proof-1)==IFS_FS_OK);
+        assert(d.writes>0);
+        assert(c->unmount(v)==IFS_FS_OK);
     }else{
         IfsFsHostRuntimeV2 denied=host(&d,1);
-        assert(c->mount(&denied,&v,&info)==IFS_FS_ACCESS&&!v&&!d.writes);
+        denied.capabilities=IFS_FS_HOST_DURABLE;
+        assert(c->mount(&denied,&v,&info)==IFS_FS_INVALID&&!v&&!d.writes);
     }
     h=host(&d,0);uint32_t variant=0;assert(c->probe(&h,&variant)==0);
     int rc=c->mount(&h,&v,&info);fprintf(stderr,"EFS oracle mount rc=%d partition=%llu bytes=%llu\n",rc,(unsigned long long)d.base,(unsigned long long)d.size);assert(!rc);
     for(unsigned i=0;i<3;i++)compare(&d,c,m,v,argv[4],paths[i]);
+    if(modifying){char observed[sizeof proof]={0};assert(c->read(v,"/native-proof.bin",0,observed,sizeof proof-1)==IFS_FS_OK&&!memcmp(proof,observed,sizeof proof-1));}
     uint64_t at=0,unknown=0,free_bytes=0;
     for(;;){
         IfsFsAllocationRangeV2 ranges[32];uint32_t n=0;uint64_t next=at;
@@ -122,7 +138,7 @@ int main(int argc,char **argv){
     uint64_t errors=99;rc=vol->check(v,0,&errors);
     fprintf(stderr,"EFS oracle check rc=%d errors=%llu\n",rc,(unsigned long long)errors);
     assert(!rc&&!errors);assert(c->unmount(v)==0);
-    if(!writing)assert(!d.writes);
+    if(!writing&&!modifying)assert(!d.writes);
     assert(close(d.fd)==0);dlclose(so);
-    puts(writing?"EFS provider media export fixture PASS":"EFS independent foreign media PASS");return 0;
+    puts(writing?"EFS provider media export fixture PASS":modifying?"EFS foreign media native mutation PASS":"EFS independent foreign media PASS");return 0;
 }
