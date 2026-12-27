@@ -102,7 +102,13 @@ int main(int argc,char **argv){
             free(p);
         }
         void *plan=NULL;uint64_t moved=0;
-        assert(m->plan(v,paths[0],10,&plan)==0&&plan);
+        /* Conventional media have no private growth namespace. Require
+         * explicit rejection before exercising standard compaction. The
+         * separate legacy suite qualifies reservation and consumption. */
+        unsigned before=d.writes;
+        assert(m->plan(v,paths[0],10,&plan)==IFS_FS_UNSUPPORTED&&!plan);
+        assert(d.writes==before);
+        assert(m->plan(v,paths[0],0,&plan)==0&&plan);
         assert(m->execute(v,plan,&moved)==0&&m->verify(v,plan)==0);
         m->release_plan(v,plan);assert(c->unmount(v)==0);
     }else if(modifying){

@@ -527,7 +527,7 @@ static int mount_impl(const IfsFsHostRuntimeV2 *h,void **v,IfsFsVolumeInfoV2 *o)
     Inode root;Dirent dummy;
     rc=load_bitmap(&session);
     if(!rc && g.dirty && !session.journal_owned)
-        rc=repair_native_dirty(&session,&recovered);
+        rc=repair_native_dirty(&session,&session.recovered);
     if(!rc)rc=inode_load(&session,ROOT,&root);
     if(!rc && root.type!=IFS_FS_ENTRY_DIRECTORY)rc=IFS_FS_CORRUPT;
     if(!rc){rc=directory_find(&session,&root,NULL,0,UINT32_MAX,&dummy);if(rc==IFS_FS_END)rc=IFS_FS_OK;}

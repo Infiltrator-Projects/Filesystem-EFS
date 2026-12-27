@@ -28,19 +28,19 @@ build/test_efs: tests/test_efs.c
 build/test_format: tests/test_format.c
 	mkdir -p build
 	$(CC) $(BASE) $(CFLAGS) -o $@ $< -ldl
-build/test_journal: tests/test_journal.c
+build/test_journal: tests/test_journal.c tests/legacy_fixture.h
 	mkdir -p build
 	$(CC) $(BASE) $(CFLAGS) -o $@ $< -ldl
 build/test_namespace: tests/test_namespace.c
 	mkdir -p build
 	$(CC) $(BASE) $(CFLAGS) -o $@ $< -ldl
-build/test_namespace_recovery: tests/test_namespace_recovery.c
+build/test_namespace_recovery: tests/test_namespace_recovery.c tests/legacy_fixture.h
 	mkdir -p build
 	$(CC) $(BASE) $(CFLAGS) -o $@ $< -ldl
-build/test_defrag: tests/test_defrag.c
+build/test_defrag: tests/test_defrag.c tests/legacy_fixture.h
 	mkdir -p build
 	$(CC) $(BASE) $(CFLAGS) -o $@ $< -ldl
-build/test_defrag_recovery: tests/test_defrag_recovery.c
+build/test_defrag_recovery: tests/test_defrag_recovery.c tests/legacy_fixture.h
 	mkdir -p build
 	$(CC) $(BASE) $(CFLAGS) -o $@ $< -ldl
 build/test_oracle: tests/test_oracle.c

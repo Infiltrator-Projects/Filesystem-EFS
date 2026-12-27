@@ -10,6 +10,7 @@
 #include <stdlib.h>
 #include <stdio.h>
 #include <string.h>
+#include "legacy_fixture.h"
 enum { SIZE=16*1024*1024, PAYLOAD=65536, GUARD=8192 };
 typedef struct {int fd;uint32_t sector;unsigned writes;} Disk;
 static int rd(void *ctx,uint64_t at,void *p,uint32_t n){
@@ -75,7 +76,7 @@ int main(int argc,char **argv){
     assert(d.fd>=0&&unlink(path)==0&&ftruncate(d.fd,SIZE)==0);
     for(d.sector=512;d.sector<=4096;d.sector*=8)for(unsigned policy=0;policy<=10;policy+=10){
         IfsFsHostRuntimeV2 h=host(&d,1);
-        assert(v->format(&h,0x72959,"DEFRAG",0)==0);
+        assert((policy?load_legacy(&h,"DEFRAG"):v->format(&h,0x72959,"DEFRAG",0))==0);
         void *volume=NULL;IfsFsVolumeInfoV2 info={.structure_bytes=sizeof info};
         assert(c->mount(&h,&volume,&info)==0);
         char name[32];

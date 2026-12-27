@@ -151,10 +151,12 @@ done:
 static int tx_begin(Tx *t,const IfsFsHostRuntimeV2 *h)
 {
     *t=(Tx){.h=h};
-    int rc=journal_load(h,&t->j);
-    if(rc==IFS_FS_NOT_FOUND && !session.journal_owned)t->native=1;
-    else if(rc)return rc;
+    /* On conventional media the old journal address belongs to
+     * ordinary filesystem data. Never interpret those bytes as a log. */
+    if(!session.journal_owned)t->native=1;
     else {
+        int rc=journal_load(h,&t->j);
+        if(rc)return rc;
         if(t->j.count)return IFS_FS_BUSY;
         if(t->j.sequence>UINT32_MAX-2u)return IFS_FS_NO_SPACE;
     }
@@ -215,6 +217,12 @@ static int tx_native_dirty(Tx *t)
         uint8_t p[JUNIT];int rc=jread(t->h,(uint64_t)pages[i]*JUNIT,p);if(rc)return rc;
         rc=tx_patch_super_page(t,pages[i],p,1u);if(rc)return rc;
         rc=jwrite(t->h,(uint64_t)pages[i]*JUNIT,p);if(rc)return rc;
+        /* Persist the dirty primary before the replica can change. A
+         * power cut may otherwise leave a clean primary next to a dirty
+         * backup, bypassing ownership recovery at the next mount. */
+        if(!i && session.g.replica && pages[0]!=pages[1]){
+            rc=jflush(t->h);if(rc)return rc;
+        }
     }
     return jflush(t->h);
 }

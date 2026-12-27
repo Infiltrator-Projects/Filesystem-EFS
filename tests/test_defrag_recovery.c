@@ -8,6 +8,7 @@
 #include <stdlib.h>
 #include <stdio.h>
 #include <string.h>
+#include "legacy_fixture.h"
 enum { SIZE=1024*1024 };
 typedef struct {uint8_t *media,*durable;uint32_t sector,events,cut,mode;int dead;} Disk;
 static int rd(void *ctx,uint64_t at,void *p,uint32_t n){
@@ -141,7 +142,7 @@ int main(int argc,char **argv){
     for(d.sector=512;d.sector<=4096;d.sector*=8){
         memset(d.media,0,SIZE);memset(d.durable,0,SIZE);d.events=d.cut=d.mode=0;d.dead=0;
         IfsFsHostRuntimeV2 h=host(&d,1);
-        assert(v->format(&h,0x72959,"MOVES",0)==0);
+        assert(load_legacy(&h,"MOVES")==0);
         void *vol=NULL;IfsFsVolumeInfoV2 info={.structure_bytes=sizeof info};
         assert(c->mount(&h,&vol,&info)==0);
         uint8_t guard[GUARD];char name[32];

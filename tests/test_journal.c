@@ -8,6 +8,7 @@
 #include <stdlib.h>
 #include <stdio.h>
 #include <string.h>
+#include "legacy_fixture.h"
 enum { SIZE=1024*1024 };
 typedef struct {uint8_t *media,*durable;uint32_t sector,events,cut,mode;int dead;} Disk;
 static int rd(void *ctx,uint64_t at,void *p,uint32_t n){
@@ -57,16 +58,17 @@ int main(int argc,char **argv){
     assert(v->set_label && m->recover && v->sync);
     Disk d={.media=calloc(1,SIZE),.durable=calloc(1,SIZE)};
     uint8_t *base=malloc(SIZE);assert(d.media&&d.durable&&base);
-    for(d.sector=512;d.sector<=4096;d.sector*=8){
+    for(int legacy=1;legacy>=0;--legacy)for(d.sector=512;d.sector<=4096;d.sector*=8){
         memset(d.media,0,SIZE);memset(d.durable,0,SIZE);d.events=d.cut=d.mode=0;d.dead=0;
         IfsFsHostRuntimeV2 h=host(&d,1);
-        assert(v->format(&h,0x72959,"BEFORE",0)==0);
+        if(legacy)assert(load_legacy(&h,"BEFORE")==0);
+        else assert(v->format(&h,0x72959,"BEFORE",0)==0);
         memcpy(base,d.durable,SIZE);reset(&d,base);
         void *vol=NULL;IfsFsVolumeInfoV2 info={.structure_bytes=sizeof info};
         assert(c->mount(&h,&vol,&info)==0);
         assert(v->set_label(vol,"TOOLONG")==IFS_FS_INVALID && !d.events);
         assert(v->set_label(vol,"AFTER")==0);
-        unsigned cuts=d.events;assert(cuts>=8);
+        unsigned cuts=d.events;assert(cuts>=(legacy?8u:6u));
         assert(c->unmount(vol)==0);
         unsigned recovered=0;
         for(unsigned mode=0;mode<3;mode++)for(unsigned cut=1;cut<=cuts;cut++){
@@ -95,7 +97,7 @@ int main(int argc,char **argv){
             assert(!memcmp(d.media+512,d.media+SIZE-512,512));
         }
         assert(recovered);
-        printf("EFS journal interruption PASS sector=%u cases=%u recovered=%u\n",d.sector,cuts*3u,recovered);
+        printf("EFS %s interruption PASS sector=%u cases=%u recovered=%u\n",legacy?"journal":"native",d.sector,cuts*3u,recovered);
     }
     free(base);free(d.media);free(d.durable);dlclose(so);return 0;
 }
