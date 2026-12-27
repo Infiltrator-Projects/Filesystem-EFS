@@ -59,7 +59,10 @@ jobs:
           # Ignore unrelated runner-image vendor feeds, not package failures.
           dpkg-checkbuilddeps -d 'build-essential, cmake, pkg-config, libgtk-3-dev, libssl-dev, libsqlite3-dev, libext2fs-dev' /dev/null
           git clone https://github.com/Infiltrator-Projects/Defragmenter.git consumer
-          git -C consumer checkout 4f7743f0f848d747884f1c18d6cf5e8b30e96742
+          # Standard EFS uses genuinely free growth gaps. This consumer measures
+          # the whole native allocation map. Legacy reserved owners remain
+          # covered by the provider relocation and interruption tests.
+          git -C consumer checkout 89b06102c81d01bce120aa4a9eb74701950cd3cc
           git -C consumer submodule update --init --recursive
           cmake -S consumer/defragger -B consumer/build -DBUILD_TESTING=ON -DLD_ENABLE_WERROR=ON -DCMAKE_BUILD_TYPE=Release -DOFS_DEFRAG_TEST_MODULE_PARENT="$RUNNER_TEMP/consumer-modules"
           cmake --build consumer/build --parallel 2
