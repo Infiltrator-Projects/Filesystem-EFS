@@ -102,15 +102,17 @@ int main(int argc,char **argv){
             free(p);
         }
         void *plan=NULL;uint64_t moved=0;
-        /* Conventional media have no private growth namespace. Require
-         * explicit rejection before exercising standard compaction. The
-         * separate legacy suite qualifies reservation and consumption. */
-        unsigned before=d.writes;
-        assert(m->plan(v,paths[0],10,&plan)==IFS_FS_UNSUPPORTED&&!plan);
-        assert(d.writes==before);
-        assert(m->plan(v,paths[0],0,&plan)==0&&plan);
-        assert(m->execute(v,plan,&moved)==0&&m->verify(v,plan)==0);
-        m->release_plan(v,plan);assert(c->unmount(v)==0);
+        /* Exercise both policies on conventional EFS. The external
+         * extractor must recover all content after Growth Defrag. */
+        for(unsigned policy=0;policy<=10;policy+=10){
+            unsigned before=d.writes;
+            plan=NULL;
+            assert(m->plan(v,paths[0],policy,&plan)==0&&plan);
+            assert(d.writes==before);
+            assert(m->execute(v,plan,&moved)==0&&m->verify(v,plan)==0);
+            m->release_plan(v,plan);
+        }
+        assert(c->unmount(v)==0);
     }else if(modifying){
         IfsFsHostRuntimeV2 denied=host(&d,1);
         denied.capabilities=IFS_FS_HOST_DURABLE;

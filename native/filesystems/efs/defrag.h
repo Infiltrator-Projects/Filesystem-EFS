@@ -174,7 +174,10 @@ static int simulate_growth(uint8_t *bitmap,uint8_t *avoid,PlanFile *f,
     const Reservation *r=reservation_for(&session,ino.ino);
     if(r&&whole&&r->count==f->growth)goto done;
     if(!r && whole && free_run_at(bitmap,start+blocks,f->growth)){
-        f->reserve_only=1;reserve_plan_run(bitmap,avoid,start+blocks,f->growth);
+        /* On standard SGI volumes the gap must stay free. A legacy
+         * volume also needs the journalled reservation owner. */
+        f->reserve_only=session.reserve_dir!=0;
+        reserve_plan_run(bitmap,avoid,start+blocks,f->growth);
     }else{
         rc=choose_run(bitmap,blocks+f->growth,&dest);if(rc)goto done;
         f->start=dest;f->move=1;
@@ -182,6 +185,7 @@ static int simulate_growth(uint8_t *bitmap,uint8_t *avoid,PlanFile *f,
         uint32_t n=(blocks+254u)/255u;
         if(n>DIRECT)*extra+=(n+63u)/64u;
     }
+    if(!session.reserve_dir)goto done;
     if(!r)++*new_owners;
     uint32_t n=(f->growth+254u)/255u;
     if(n>DIRECT)*extra+=(n+63u)/64u;
@@ -190,7 +194,8 @@ done:
 }
 static int growth_preflight(uint8_t *bitmap,DefragPlan *p)
 {
-    if(!session.reserve_dir)return IFS_FS_UNSUPPORTED;
+    /* Protect planned free gaps from later target and indirect block
+     * allocations. Do not add a private directory to conventional EFS. */
     uint32_t owners=0;uint64_t extra=0;int rc=IFS_FS_OK;
     for(uint32_t i=0;i<p->count;i++){
         rc=simulate_growth(bitmap,p->avoid,&p->files[i],&owners,&extra);if(rc)return rc;
@@ -260,9 +265,13 @@ static int verify_file(const PlanFile *f)
     if(!rc)rc=inode_crc(&ino,ext,&crc);
     if(!rc && crc!=f->crc)rc=IFS_FS_CORRUPT;
     if(!rc && f->growth){
-        const Reservation *r=reservation_for(&session,f->ino);
-        if(!r||r->count!=f->growth||r->start!=f->start+(f->bytes+BB-1u)/BB)
+        uint32_t tail=f->start+(f->bytes+BB-1u)/BB;
+        if(session.reserve_dir){
+            const Reservation *r=reservation_for(&session,f->ino);
+            if(!r||r->count!=f->growth||r->start!=tail)rc=IFS_FS_CORRUPT;
+        }else if(!free_run_at(session.bitmap,tail,f->growth)){
             rc=IFS_FS_CORRUPT;
+        }
     }
     mem_drop(ext);return rc;
 }
@@ -282,7 +291,7 @@ static int relocate_file(void *v,const PlanFile *f)
         uint32_t start=0;
         if(!contiguous(&o.old,old,&start)||start!=f->start)rc=IFS_FS_CORRUPT;
     }
-    if(!rc && f->growth)rc=exact_runs(&m,f->start+blocks,f->growth,1,&reserve);
+    if(!rc && f->growth && session.reserve_dir)rc=exact_runs(&m,f->start+blocks,f->growth,1,&reserve);
     if(rc)goto done;
     if(f->move){
         rc=build_descriptors(&m,&o,&data);if(rc)goto done;
@@ -295,7 +304,7 @@ static int relocate_file(void *v,const PlanFile *f)
         rc=release_old(&m,&o.old,old);if(rc)goto done;
         rc=stage_inode(&m,o.old.ino,o.raw);
     }
-    if(!rc && f->growth)rc=reservation_create(&m,&o,&reserve,f->growth);
+    if(!rc && f->growth && session.reserve_dir)rc=reservation_create(&m,&o,&reserve,f->growth);
     if(!rc)rc=mutation_commit(&m);
 done:
     runs_drop(&data);runs_drop(&reserve);mutation_end(&m);mem_drop(old);return rc;

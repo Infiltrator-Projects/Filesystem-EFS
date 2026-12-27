@@ -34,6 +34,17 @@ static IfsFsHostRuntimeV2 host(Disk *d,int writable){
 static uint32_t be32(const uint8_t *p){
     return ((uint32_t)p[0]<<24)|((uint32_t)p[1]<<16)|((uint32_t)p[2]<<8)|p[3];
 }
+static void prove_free_tail(Disk *d,const IfsFsAllocationOpsV2 *a,void *vol,uint64_t first,uint64_t bytes){
+    IfsFsAllocationRangeV2 r;uint32_t n=0;
+    assert(a->map(vol,first,&r,1,&n)==0&&n==1&&r.physical_offset==first);
+    assert(r.state==IFS_FS_SPACE_FREE&&r.length>=bytes);
+    uint8_t sb[512];assert(pread(d->fd,sb,512,512)==512);
+    uint32_t bitmap=be32(sb+56);if(!bitmap)bitmap=2u;
+    for(uint64_t block=first/512;block<(first+bytes)/512;block++){
+        uint8_t bit;assert(pread(d->fd,&bit,1,(off_t)bitmap*512+(off_t)(block/8))==1);
+        assert(bit&(1u<<(block%8)));
+    }
+}
 static void prove_reserve(Disk *d,const IfsFsAllocationOpsV2 *a,void *vol,uint64_t first,uint64_t bytes){
     uint64_t at=first,end=first+bytes;
     while(at<end){
@@ -74,9 +85,11 @@ int main(int argc,char **argv){
     for(unsigned i=0;i<PAYLOAD;i++)payload[i]=(uint8_t)(i*19u+i/251u);
     char path[]="/tmp/efs-defrag-XXXXXX";Disk d={.fd=mkstemp(path)};
     assert(d.fd>=0&&unlink(path)==0&&ftruncate(d.fd,SIZE)==0);
-    for(d.sector=512;d.sector<=4096;d.sector*=8)for(unsigned policy=0;policy<=10;policy+=10){
+    for(d.sector=512;d.sector<=4096;d.sector*=8)for(unsigned scenario=0;scenario<3;scenario++){
+        const unsigned policy=scenario?10u:0u;
+        const int legacy=scenario==2u;
         IfsFsHostRuntimeV2 h=host(&d,1);
-        assert((policy?load_legacy(&h,"DEFRAG"):v->format(&h,0x72959,"DEFRAG",0))==0);
+        assert((legacy?load_legacy(&h,"DEFRAG"):v->format(&h,0x72959,"DEFRAG",0))==0);
         void *volume=NULL;IfsFsVolumeInfoV2 info={.structure_bytes=sizeof info};
         assert(c->mount(&h,&volume,&info)==0);
         char name[32];
@@ -106,13 +119,15 @@ int main(int argc,char **argv){
         assert(extents(m,volume,"/fragmented",&now)==1&&now.length==sizeof payload);
         assert(now.physical_offset!=old.physical_offset);
         uint64_t reserve_bytes=((PAYLOAD/512+9u)/10u)*512u;
-        if(policy)prove_reserve(&d,a,volume,now.physical_offset+PAYLOAD,reserve_bytes);
+        if(legacy)prove_reserve(&d,a,volume,now.physical_offset+PAYLOAD,reserve_bytes);
+        else if(policy)prove_free_tail(&d,a,volume,now.physical_offset+PAYLOAD,reserve_bytes);
         m->release_plan(volume,plan);
         assert(m->verify(volume,plan)==IFS_FS_INVALID);
         assert(c->unmount(volume)==0);
         h=host(&d,0);assert(c->mount(&h,&volume,&info)==0);
         assert(extents(m,volume,"/fragmented",&now)==1);
-        if(policy)prove_reserve(&d,a,volume,now.physical_offset+PAYLOAD,reserve_bytes);
+        if(legacy)prove_reserve(&d,a,volume,now.physical_offset+PAYLOAD,reserve_bytes);
+        else if(policy)prove_free_tail(&d,a,volume,now.physical_offset+PAYLOAD,reserve_bytes);
         assert(c->read(volume,"/fragmented",0,readback,PAYLOAD)==0&&!memcmp(payload,readback,sizeof payload));
         assert(pread(d.fd,readback,PAYLOAD,(off_t)now.physical_offset)==PAYLOAD);
         assert(!memcmp(payload,readback,sizeof payload));
@@ -123,7 +138,7 @@ int main(int argc,char **argv){
         }
         assert(v->check(volume,0,&errors)==0&&!errors);
         assert(c->unmount(volume)==0);
-        if(policy){
+        if(legacy){
             h=host(&d,1);assert(c->mount(&h,&volume,&info)==0);
             assert(c->create(volume,"/.ifs-growth",IFS_FS_ENTRY_FILE)==IFS_FS_ACCESS);
             assert(c->remove(volume,"/.ifs-growth")==IFS_FS_ACCESS);
