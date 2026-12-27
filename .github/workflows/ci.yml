@@ -48,7 +48,7 @@ jobs:
           make all
           sh scripts/package.sh dist
           dpkg-deb -x dist/*.deb candidate
-          cmp build/carrier/EFS.so candidate/System/Filesystems/EFS.so
+          cmp build/EFS.so candidate/System/Filesystems/EFS.so
           cmp docs/EFS.pdf candidate/System/Resources/Documentation/Filesystem-EFS.pdf
           install -Dm644 candidate/System/Filesystems/EFS.so "$RUNNER_TEMP/consumer-modules/Filesystems/EFS.so"
           cmp candidate/System/Filesystems/EFS.so "$RUNNER_TEMP/consumer-modules/Filesystems/EFS.so"
@@ -123,7 +123,7 @@ jobs:
           test "$(dpkg-deb -f "$deb" Version)" = "$version"
           dpkg-deb -x "$deb" /tmp/efs-portable
           so=/tmp/efs-portable/System/Filesystems/EFS.so
-          cmp build/carrier/EFS.so "$so"
+          cmp build/EFS.so "$so"
           cmp docs/EFS.pdf /tmp/efs-portable/System/Resources/Documentation/Filesystem-EFS.pdf
           test -z "$(nm -D --undefined-only "$so")"
           ! readelf -d "$so" | grep -q NEEDED
