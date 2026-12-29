@@ -13,7 +13,7 @@ jobs:
       - name: Retrieve exact canonical Common V2 source
         run: |
           git clone https://github.com/Infiltrator-Projects/Libraries.git Libraries
-          git -C Libraries checkout 7144c0112fef8938c61a75549ba0ca692bb97206
+          git -C Libraries checkout b30c84e3544629a14b84e9af04d61aa3161ee340
       - name: Compile and test the actual shared object
         run: make check
       - name: Native CPU qualification
@@ -31,7 +31,7 @@ jobs:
       - uses: actions/checkout@v4
       - run: |
           git clone https://github.com/Infiltrator-Projects/Libraries.git Libraries
-          git -C Libraries checkout 7144c0112fef8938c61a75549ba0ca692bb97206
+          git -C Libraries checkout b30c84e3544629a14b84e9af04d61aa3161ee340
           make all build/test_oracle
           sh tests/oracle.sh
 
@@ -44,7 +44,7 @@ jobs:
         run: |
           set -euo pipefail
           git clone https://github.com/Infiltrator-Projects/Libraries.git Libraries
-          git -C Libraries checkout 7144c0112fef8938c61a75549ba0ca692bb97206
+          git -C Libraries checkout b30c84e3544629a14b84e9af04d61aa3161ee340
           make all
           sh scripts/package.sh dist
           dpkg-deb -x dist/*.deb candidate
@@ -115,7 +115,7 @@ jobs:
           test "$(git ls-remote origin refs/heads/main | cut -f1)" = "$GITHUB_SHA"
           version=$(cat VERSION)
           git clone https://github.com/Infiltrator-Projects/Libraries.git Libraries
-          git -C Libraries checkout 7144c0112fef8938c61a75549ba0ca692bb97206
+          git -C Libraries checkout b30c84e3544629a14b84e9af04d61aa3161ee340
           make check build/test_oracle
           sh scripts/package.sh dist
           deb="dist/infiltrator-filesystem-efs_${version}_amd64.deb"
