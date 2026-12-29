@@ -5,7 +5,7 @@
  * No Linux VFS code or external helper is linked. New implementation.
  */
 #include <infiltratr/filesystem_module_v2.h>
-#include <infiltratr/filesystem_partition_provider_v2.h>
+#include "filesystem_partition_provider_v2.h"
 #include <stdint.h>
 #include <stddef.h>
 #include <stdatomic.h>
