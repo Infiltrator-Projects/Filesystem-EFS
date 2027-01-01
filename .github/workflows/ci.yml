@@ -118,7 +118,7 @@ jobs:
           git -C Libraries checkout 2ae380271b60df3b68f12fec36ec495ef4c0abb9
           make check build/test_oracle
           sh scripts/package.sh dist
-          deb="dist/infiltrator-filesystem-efs_${version}_amd64.deb"
+          deb="dist/filesystem-efs_${version}_amd64.deb"
           test "$(dpkg-deb -f "$deb" Architecture)" = amd64
           test "$(dpkg-deb -f "$deb" Version)" = "$version"
           dpkg-deb -x "$deb" /tmp/efs-portable
@@ -140,7 +140,7 @@ jobs:
           sed -e "s/@SOURCE@/$GITHUB_SHA/g" -e "s/@COMMON@/$common/g" -e "s/@SOURCE_HASH@/$source_hash/g" -e "s/@COMMON_HASH@/$common_hash/g" scripts/installer.in > "$run"
           chmod +x "$run"
           "$run" --profile aggressive --build-only --output /tmp/efs-native
-          native="/tmp/efs-native/infiltrator-filesystem-efs_${version}_amd64.deb"
+          native="/tmp/efs-native/filesystem-efs_${version}_amd64.deb"
           test -s "$native"
           dpkg-deb -x "$native" /tmp/efs-native-package
           native_so=/tmp/efs-native-package/System/Filesystems/EFS.so

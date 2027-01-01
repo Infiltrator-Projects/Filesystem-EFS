@@ -30,6 +30,6 @@ cd source
 make PROFILE="$profile" check
 sh scripts/package.sh "$output"
 if (( !build_only )); then
- package="$output/infiltrator-filesystem-efs_$(cat VERSION)_amd64.deb"
+ package="$output/filesystem-efs_$(cat VERSION)_amd64.deb"
  if (( EUID == 0 )); then dpkg -i "$package"; else sudo dpkg -i "$package"; fi
 fi
