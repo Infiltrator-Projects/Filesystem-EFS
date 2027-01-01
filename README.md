@@ -50,7 +50,7 @@ Published release: [v0.1.16](https://github.com/Infiltrator-Projects/Filesystem-
 - [Project philosophy](docs/PHILOSOPHY.md)
 - [Common ABI](https://github.com/Infiltrator-Projects/Libraries)
 
-Source operations, actual runtime masks and exact qualification evidence govern current support. The prior manuals are preserved in the PDF's historical appendices. Target installation: `/System/Filesystems/EFS.so` and `/System/Resources/Documentation/Filesystem-EFS.pdf`; the release workflow qualifies the exact portable and source-built installed bytes before publication.
+Source operations, actual runtime masks and exact qualification evidence govern current support. The prior manuals are preserved in the PDF's historical appendices. Target installation: `/System/Libraries/Filesystems/EFS.so` and `/System/Resources/Manuals/Filesystems/EFS.pdf`; the release workflow qualifies the exact portable and source-built installed bytes before publication.
 
 The independent interoperability workflow uses a hash-pinned Rusty Backup CLI release solely as a test oracle: foreign formatted media are read through Common V2, and provider formatted media are independently checked and extracted. No oracle binary or invocation is part of production code or installation.
 

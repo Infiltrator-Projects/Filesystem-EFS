@@ -48,10 +48,10 @@ jobs:
           make all
           sh scripts/package.sh dist
           dpkg-deb -x dist/*.deb candidate
-          cmp build/EFS.so candidate/System/Filesystems/EFS.so
-          cmp docs/EFS.pdf candidate/System/Resources/Documentation/Filesystem-EFS.pdf
-          install -Dm644 candidate/System/Filesystems/EFS.so "$RUNNER_TEMP/consumer-modules/Filesystems/EFS.so"
-          cmp candidate/System/Filesystems/EFS.so "$RUNNER_TEMP/consumer-modules/Filesystems/EFS.so"
+          cmp build/EFS.so candidate/System/Libraries/Filesystems/EFS.so
+          cmp docs/EFS.pdf candidate/System/Resources/Manuals/Filesystems/EFS.pdf
+          install -Dm644 candidate/System/Libraries/Filesystems/EFS.so "$RUNNER_TEMP/consumer-modules/Filesystems/EFS.so"
+          cmp candidate/System/Libraries/Filesystems/EFS.so "$RUNNER_TEMP/consumer-modules/Filesystems/EFS.so"
       - name: Build the actual provider-neutral consumer
         run: |
           set -euo pipefail
@@ -122,9 +122,9 @@ jobs:
           test "$(dpkg-deb -f "$deb" Architecture)" = amd64
           test "$(dpkg-deb -f "$deb" Version)" = "$version"
           dpkg-deb -x "$deb" /tmp/efs-portable
-          so=/tmp/efs-portable/System/Filesystems/EFS.so
+          so=/tmp/efs-portable/System/Libraries/Filesystems/EFS.so
           cmp build/EFS.so "$so"
-          cmp docs/EFS.pdf /tmp/efs-portable/System/Resources/Documentation/Filesystem-EFS.pdf
+          cmp docs/EFS.pdf /tmp/efs-portable/System/Resources/Manuals/Filesystems/EFS.pdf
           test -z "$(nm -D --undefined-only "$so")"
           ! readelf -d "$so" | grep -q NEEDED
           for test in efs format journal namespace namespace_recovery defrag defrag_recovery; do
@@ -143,8 +143,8 @@ jobs:
           native="/tmp/efs-native/filesystem-efs_${version}_amd64.deb"
           test -s "$native"
           dpkg-deb -x "$native" /tmp/efs-native-package
-          native_so=/tmp/efs-native-package/System/Filesystems/EFS.so
-          cmp docs/EFS.pdf /tmp/efs-native-package/System/Resources/Documentation/Filesystem-EFS.pdf
+          native_so=/tmp/efs-native-package/System/Libraries/Filesystems/EFS.so
+          cmp docs/EFS.pdf /tmp/efs-native-package/System/Resources/Manuals/Filesystems/EFS.pdf
           test -z "$(nm -D --undefined-only "$native_so")"
           ! readelf -d "$native_so" | grep -q NEEDED
           for test in efs format journal namespace namespace_recovery defrag defrag_recovery; do
