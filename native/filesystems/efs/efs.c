@@ -1069,11 +1069,25 @@ static int map_path(void *v,const char *p,uint64_t first,IfsFsExtentV2 *out,uint
     if(!enter())return IFS_FS_BUSY;
     return leave(map_impl(v,p,first,out,c,n));
 }
-static const IfsFsCoreOpsV2 core={
-    .header={IFS_FS_GROUP_ABI_V2,sizeof core,IFS_FS_GROUP_CORE,0,
-        IFS_FS_CORE_ALL},
-    .probe=probe,.mount=mount,.unmount=unmount,.stat=stat_path,.directory_entry=list_path,.read=read_path,
-    .write=write_path,.create=create_path,.remove=remove_path,.rename=rename_path,.truncate=truncate_path};
+#include "filesystem_identity_v2.h"
+
+static int identify_format_v2(const IfsFsHostRuntimeV2 *h)
+{
+    uint8_t b[4];
+    int rc = ifs_id_read(h, 540u, b, sizeof b);
+    if (rc) return rc;
+    return ifs_id_be32(b) == 0x72959u || ifs_id_be32(b) == 0x7295au ? IFS_FS_OK : IFS_FS_NOT_FOUND;
+}
+
+static const IfsFsIdentityCoreV2 core={
+    {
+        .header={IFS_FS_GROUP_ABI_V2,sizeof core,IFS_FS_GROUP_CORE,0,
+            IFS_FS_CORE_ALL},
+        .probe=probe,.mount=mount,.unmount=unmount,.stat=stat_path,.directory_entry=list_path,.read=read_path,
+        .write=write_path,.create=create_path,.remove=remove_path,.rename=rename_path,.truncate=truncate_path
+    },
+    IFS_FS_IDENTITY_TAG_V2, identify_format_v2
+};
 static const IfsFsVolumeOpsV2 volume={
     .header={IFS_FS_GROUP_ABI_V2,sizeof volume,IFS_FS_GROUP_VOLUME,0,
         IFS_FS_VOLUME_QUERY|IFS_FS_VOLUME_LABEL_GET|IFS_FS_VOLUME_FORMAT|IFS_FS_VOLUME_CHECK|
@@ -1091,7 +1105,7 @@ static const IfsFsDefragOpsV2 defrag={
 static const IfsFsGroupHeaderV2 *group(uint32_t id,uint32_t lo,uint32_t hi)
 {
     if(lo>2u||hi<2u)return NULL;
-    if(id==IFS_FS_GROUP_CORE)return &core.header;
+    if(id==IFS_FS_GROUP_CORE)return &core.base.header;
     if(id==IFS_FS_GROUP_VOLUME)return &volume.header;
     if(id==IFS_FS_GROUP_DEFRAG)return &defrag.header;
     if(id==IFS_FS_GROUP_ALLOCATION)return &allocation.header;
